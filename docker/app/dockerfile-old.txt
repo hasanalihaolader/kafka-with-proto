@@ -1,0 +1,80 @@
+# Use Node.js base image
+FROM node:18.17.0-bullseye-slim
+
+# Arguments for build
+ARG TIMEZONE="Asia/Dhaka"
+ARG BUILD_MODE
+ARG UID=1000  # Suggested default for UID
+ARG GID=1000  # Suggested default for GID
+ARG USER_NAME=node
+ARG GROUP_NAME=node
+
+# Environment variables
+ENV BUILD_MODE=${BUILD_MODE}
+ENV APP_PORT=${APP_PORT}
+
+# Use bash as shell for RUN commands
+SHELL ["/bin/bash", "-c"]
+
+# Set timezone and working directory
+WORKDIR /var/www
+
+# Set timezone and install essential packages
+RUN echo "${TIMEZONE}" > /etc/timezone \
+     && rm /etc/localtime \
+     && dpkg-reconfigure -f noninteractive tzdata \
+     && apt update \
+     && apt upgrade -y \
+     && apt install -y --no-install-recommends \
+     curl \
+     openssl \
+     jq \
+     procps \
+     net-tools \
+     vim \
+     libcap2-bin \
+     && apt -y autoremove \
+     && apt clean \
+     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+
+# Check if the group and user already exist, and create them only if necessary
+RUN getent group ${GROUP_NAME} || groupadd -g ${GID} ${GROUP_NAME} \
+     && id -u ${USER_NAME} &>/dev/null || useradd -u ${UID} -g ${GID} -m ${USER_NAME}
+
+# Copy package.json and package-lock.json, install dependencies
+COPY app/package*.json ./
+RUN npm install
+
+# Copy the rest of the application
+COPY app ./
+
+# Build the application if in production mode
+RUN if [ "${BUILD_MODE}" = "production" ]; then \
+     npm run build; \
+     fi
+
+# Generate SSL certificates if they are not present in the /etc/ssl/certs/ folder (Left unchanged)
+RUN if [[ ! -f /etc/ssl/certs/default.cert ]]; then \
+     openssl genrsa -out "/etc/ssl/certs/default.key" 4096 \
+     && openssl req -new -key "/etc/ssl/certs/default.key" -out "/etc/ssl/certs/default.cert" -subj "/CN=default/O=default/C=UK" \
+     && openssl x509 -req -days 3072 -in "/etc/ssl/certs/default.cert" -signkey "/etc/ssl/certs/default.key" -out "/etc/ssl/certs/default.cert" \
+     ;fi
+
+# Set permissions for the ssl certification folder
+RUN chown -R ${USER_NAME}:${GROUP_NAME} /usr/src /etc/ssl/certs/
+
+# Copy SSL certificates
+COPY docker/app/certs/ /etc/ssl/certs/
+
+# Set permissions for the application folder
+RUN chown -R ${USER_NAME}:${GROUP_NAME} /var/www
+
+# Switch to the newly created user
+USER ${USER_NAME}
+
+# Expose application port
+EXPOSE ${APP_PORT}
+
+# Start application based on environment
+CMD ["sh", "-c", "echo 'Running in' $BUILD_MODE 'mode'; if [ \"$BUILD_MODE\" = \"development\" ]; then npm run start:dev; else npm run start:prod; fi"]
+

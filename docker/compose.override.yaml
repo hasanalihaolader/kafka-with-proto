@@ -1,0 +1,20 @@
+networks:
+  kafka_backend_networks:
+    driver: bridge
+
+volumes:
+  node_modules:
+
+services:
+  kafka-backend:
+    container_name: kafka-app
+    env_file:
+      - ./../app/.env
+    image: kafka-app:${BUILD_MODE}
+    ports:
+      - ${APP_PORT}:${APP_PORT}
+    volumes:
+      - ../app/:/var/www
+      - node_modules:/var/www/node_modules
+    networks:
+      - kafka_backend_networks
